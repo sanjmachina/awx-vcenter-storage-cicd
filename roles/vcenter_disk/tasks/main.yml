@@ -11,50 +11,50 @@
 
 - name: Gather current VM disk inventory
   community.vmware.vmware_guest_disk_info:
-    hostname: "{{ vcenter_hostname }}"
+    hostname: "{{ vcenter_disk_hostname }}"
     username: "{{ vcenter_username }}"
     password: "{{ vcenter_password }}"
-    datacenter: "{{ vcenter_datacenter }}"
-    name: "{{ vcenter_vm_name }}"
-    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_disk_datacenter }}"
+    name: "{{ vcenter_disk_vm_name }}"
+    validate_certs: "{{ vcenter_disk_validate_certs }}"
   register: vcenter_disk_inventory
   no_log: true
 
 - name: Find any existing disk at the configured controller/unit slot
   ansible.builtin.set_fact:
-    vcenter_target_slot_disks: >-
+    vcenter_disk_target_slot_disks: >-
       {{ vcenter_disk_inventory.guest_disk_info | dict2items
-         | selectattr('value.controller_bus_number', 'equalto', vcenter_scsi_controller)
-         | selectattr('value.unit_number', 'equalto', vcenter_scsi_unit)
+         | selectattr('value.controller_bus_number', 'equalto', vcenter_disk_scsi_controller)
+         | selectattr('value.unit_number', 'equalto', vcenter_disk_scsi_unit)
          | list }}
 
 - name: Refuse to alter an unexpected disk already occupying the target slot
   ansible.builtin.assert:
     that:
-      - vcenter_target_slot_disks | length == 0 or
-        (vcenter_target_slot_disks | length == 1 and
-         (vcenter_target_slot_disks[0].value.capacity_in_bytes | int) ==
+      - vcenter_disk_target_slot_disks | length == 0 or
+        (vcenter_disk_target_slot_disks | length == 1 and
+         (vcenter_disk_target_slot_disks[0].value.capacity_in_bytes | int) ==
          (vcenter_disk_size_gb | int * 1024 * 1024 * 1024))
     fail_msg: >-
       The configured SCSI slot is occupied by a disk with a different size.
       Stop and inspect VM hardware; this playbook will not resize or repurpose it.
 
-- name: Add the 10 GiB thin disk if the configured slot is empty
+- name: Add the configured thick disk if the configured slot is empty
   community.vmware.vmware_guest_disk:
-    hostname: "{{ vcenter_hostname }}"
+    hostname: "{{ vcenter_disk_hostname }}"
     username: "{{ vcenter_username }}"
     password: "{{ vcenter_password }}"
-    datacenter: "{{ vcenter_datacenter }}"
-    name: "{{ vcenter_vm_name }}"
-    validate_certs: "{{ vcenter_validate_certs }}"
+    datacenter: "{{ vcenter_disk_datacenter }}"
+    name: "{{ vcenter_disk_vm_name }}"
+    validate_certs: "{{ vcenter_disk_validate_certs }}"
     disk:
       - size_gb: "{{ vcenter_disk_size_gb }}"
         type: "{{ vcenter_disk_type }}"
-        datastore: "{{ vcenter_datastore }}"
+        datastore: "{{ vcenter_disk_datastore }}"
         state: present
-        scsi_controller: "{{ vcenter_scsi_controller }}"
-        unit_number: "{{ vcenter_scsi_unit }}"
-        scsi_type: "{{ vcenter_scsi_type }}"
+        scsi_controller: "{{ vcenter_disk_scsi_controller }}"
+        unit_number: "{{ vcenter_disk_scsi_unit }}"
+        scsi_type: "{{ vcenter_disk_scsi_type }}"
         disk_mode: "{{ vcenter_disk_mode }}"
-  when: vcenter_target_slot_disks | length == 0
+  when: vcenter_disk_target_slot_disks | length == 0
   no_log: true
