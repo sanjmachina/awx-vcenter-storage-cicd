@@ -1,22 +1,39 @@
 ---
-- name: Require vCenter credentials from AWX credential or Vault
+- name: Resolve vCenter connection settings from AWX VMware credential or role defaults
+  ansible.builtin.set_fact:
+    vcenter_disk_effective_hostname: "{{ lookup('env', 'VMWARE_HOST') | default(vcenter_disk_hostname, true) }}"
+    vcenter_disk_effective_username: "{{ lookup('env', 'VMWARE_USER') | default(vcenter_disk_username, true) }}"
+    vcenter_disk_effective_password: "{{ lookup('env', 'VMWARE_PASSWORD') | default(vcenter_disk_password, true) }}"
+  no_log: true
+
+- name: Require vCenter hostname and credentials
   ansible.builtin.assert:
     that:
-      - vcenter_username is defined
-      - vcenter_password is defined
-      - vcenter_username | length > 0
-      - vcenter_password | length > 0
-    fail_msg: Define vcenter_username and vcenter_password as AWX credential inputs or encrypted Vault vars.
+      - vcenter_disk_effective_hostname | length > 0
+      - vcenter_disk_effective_username | length > 0
+      - vcenter_disk_effective_password | length > 0
+    fail_msg: >-
+      vCenter connection values are missing. Attach the AWX VMware vCenter
+      credential to this Job Template (it injects VMWARE_HOST, VMWARE_USER,
+      and VMWARE_PASSWORD), or define the role fallback variables.
+
+- name: Verify vCenter connection and authentication
+  community.vmware.vmware_about_info:
+    hostname: "{{ vcenter_disk_effective_hostname }}"
+    username: "{{ vcenter_disk_effective_username }}"
+    password: "{{ vcenter_disk_effective_password }}"
+    validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
+  register: vcenter_disk_about
   no_log: true
 
 - name: Gather current VM disk inventory
   community.vmware.vmware_guest_disk_info:
-    hostname: "{{ vcenter_disk_hostname }}"
-    username: "{{ vcenter_username }}"
-    password: "{{ vcenter_password }}"
+    hostname: "{{ vcenter_disk_effective_hostname }}"
+    username: "{{ vcenter_disk_effective_username }}"
+    password: "{{ vcenter_disk_effective_password }}"
     datacenter: "{{ vcenter_disk_datacenter }}"
     name: "{{ vcenter_disk_vm_name }}"
-    validate_certs: "{{ vcenter_disk_validate_certs }}"
+    validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
   register: vcenter_disk_inventory
   no_log: true
 
@@ -41,12 +58,12 @@
 
 - name: Add the configured thick disk if the configured slot is empty
   community.vmware.vmware_guest_disk:
-    hostname: "{{ vcenter_disk_hostname }}"
-    username: "{{ vcenter_username }}"
-    password: "{{ vcenter_password }}"
+    hostname: "{{ vcenter_disk_effective_hostname }}"
+    username: "{{ vcenter_disk_effective_username }}"
+    password: "{{ vcenter_disk_effective_password }}"
     datacenter: "{{ vcenter_disk_datacenter }}"
     name: "{{ vcenter_disk_vm_name }}"
-    validate_certs: "{{ vcenter_disk_validate_certs }}"
+    validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
     disk:
       - size_gb: "{{ vcenter_disk_size_gb }}"
         type: "{{ vcenter_disk_type }}"
