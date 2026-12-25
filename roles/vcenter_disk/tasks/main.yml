@@ -24,6 +24,7 @@
     password: "{{ vcenter_disk_effective_password }}"
     validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
   register: vcenter_disk_about
+  become: false
   no_log: false
 
 - name: Gather current VM disk inventory
@@ -35,6 +36,7 @@
     name: "{{ vcenter_disk_vm_name }}"
     validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
   register: vcenter_disk_inventory
+  become: false
   no_log: false
 
 - name: Find any existing disk at the configured controller/unit slot
@@ -74,4 +76,5 @@
         scsi_type: "{{ vcenter_disk_scsi_type }}"
         disk_mode: "{{ vcenter_disk_mode }}"
   when: vcenter_disk_target_slot_disks | length == 0
+  become: false
   no_log: false
