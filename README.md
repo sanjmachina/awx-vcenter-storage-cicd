@@ -8,7 +8,7 @@
 - Datastore: `fnx-ds01`
 - vCenter VM: `Santosh`
 - Linux guest: `santosh` / `192.168.1.31`
-- Added virtual disk: 10 GiB thin
+- Added virtual disk: 10 GiB
 - Linux VG: `monitor_vg`
 - Linux LV: `monitor_lv`, 8 GiB
 - Filesystem: XFS
