@@ -1,0 +1,14 @@
+---
+- name: Provision a dedicated 10 GiB virtual disk on VM Santosh
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - role: vcenter_disk
+
+- name: Configure LVM, XFS and persistent mount on Linux Santosh
+  hosts: linux_targets
+  become: true
+  gather_facts: true
+  roles:
+    - role: linux_storage

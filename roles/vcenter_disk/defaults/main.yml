@@ -1,0 +1,13 @@
+---
+vcenter_hostname: vcenter.alclabs.in
+vcenter_datacenter: blr01
+vcenter_vm_name: Santosh
+vcenter_datastore: fnx-ds01
+vcenter_validate_certs: false
+vcenter_disk_size_gb: 10
+vcenter_disk_type: thick
+# Confirm this SCSI controller/unit slot is unused in VM hardware before first run.
+vcenter_scsi_controller: 0
+vcenter_scsi_unit: 2
+vcenter_scsi_type: paravirtual
+vcenter_disk_mode: persistent

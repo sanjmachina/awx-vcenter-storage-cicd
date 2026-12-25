@@ -1,0 +1,39 @@
+name: Ansible CI Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Lint and syntax validation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install validation tools
+        run: python -m pip install --upgrade pip ansible-core ansible-lint yamllint
+
+      - name: Install required Ansible collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: YAML lint
+        run: yamllint -s .
+
+      - name: Playbook syntax check
+        run: ansible-playbook playbooks/provision_storage.yml --syntax-check -i inventories/production/hosts.yml
+
+      - name: Ansible lint
+        run: ansible-lint playbooks/provision_storage.yml

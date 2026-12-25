@@ -1,0 +1,12 @@
+---
+linux_storage_device: /dev/sdb
+linux_storage_expected_size_bytes_min: 9000000000
+linux_storage_expected_size_bytes_max: 12000000000
+linux_storage_vg: monitor_vg
+linux_storage_lv: monitor_lv
+linux_storage_lv_size: 8g
+linux_storage_fs: xfs
+linux_storage_mount: /log_monitor
+linux_storage_packages:
+  - lvm2
+  - xfsprogs

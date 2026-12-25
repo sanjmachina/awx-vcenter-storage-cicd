@@ -1,0 +1,138 @@
+---
+- name: Install LVM and XFS utilities
+  ansible.builtin.package:
+    name: "{{ linux_storage_packages }}"
+    state: present
+
+- name: Verify target disk exists and is a block device
+  ansible.builtin.stat:
+    path: "{{ linux_storage_device }}"
+  register: linux_storage_disk_stat
+
+- name: Refuse to continue if target is not a block device
+  ansible.builtin.assert:
+    that:
+      - linux_storage_disk_stat.stat.exists
+      - linux_storage_disk_stat.stat.isblk
+    fail_msg: "{{ linux_storage_device }} is missing or is not a block device. Set the correct disk variable."
+
+- name: Read disk size in bytes
+  ansible.builtin.command:
+    argv:
+      - lsblk
+      - -b
+      - -dn
+      - -o
+      - SIZE
+      - "{{ linux_storage_device }}"
+  changed_when: false
+  register: linux_storage_disk_size
+
+- name: Check disk size matches expected newly attached 10 GB disk
+  ansible.builtin.assert:
+    that:
+      - (linux_storage_disk_size.stdout | int) >= linux_storage_expected_size_bytes_min
+      - (linux_storage_disk_size.stdout | int) <= linux_storage_expected_size_bytes_max
+    fail_msg: >-
+      Target disk size is outside the expected range for a 10 GB virtual disk.
+      Check the device mapping before proceeding.
+
+- name: Determine root filesystem source device
+  ansible.builtin.command:
+    argv:
+      - findmnt
+      - -n
+      - -o
+      - SOURCE
+      - /
+  changed_when: false
+  register: linux_storage_root_source
+
+- name: Refuse to use the root filesystem source as the data disk
+  ansible.builtin.assert:
+    that:
+      - linux_storage_device not in linux_storage_root_source.stdout
+    fail_msg: Target disk appears to be associated with the root filesystem. Refusing storage initialization.
+
+- name: Check whether target disk is already a PV in the intended VG
+  ansible.builtin.command:
+    argv:
+      - pvs
+      - --noheadings
+      - -o
+      - pv_name,vg_name
+      - "{{ linux_storage_device }}"
+  changed_when: false
+  failed_when: false
+  register: linux_storage_pv_check
+
+- name: Inspect signatures only when disk is not already assigned to intended VG
+  ansible.builtin.command:
+    argv:
+      - wipefs
+      - -n
+      - "{{ linux_storage_device }}"
+  changed_when: false
+  register: linux_storage_signatures
+  when: linux_storage_pv_check.rc != 0 or linux_storage_vg not in linux_storage_pv_check.stdout
+
+- name: Refuse to overwrite existing disk signatures
+  ansible.builtin.assert:
+    that:
+      - linux_storage_signatures.stdout | trim == ''
+    fail_msg: >-
+      Existing filesystem/partition signatures were found on {{ linux_storage_device }}.
+      No wipe or format was attempted. Verify the disk and migrate/clean it manually if appropriate.
+  when: linux_storage_pv_check.rc != 0 or linux_storage_vg not in linux_storage_pv_check.stdout
+
+- name: Create or extend the intended volume group
+  community.general.lvg:
+    vg: "{{ linux_storage_vg }}"
+    pvs: "{{ linux_storage_device }}"
+    state: present
+
+- name: Create 8 GiB logical volume
+  community.general.lvol:
+    vg: "{{ linux_storage_vg }}"
+    lv: "{{ linux_storage_lv }}"
+    size: "{{ linux_storage_lv_size }}"
+    state: present
+
+- name: Create XFS filesystem if absent
+  community.general.filesystem:
+    fstype: "{{ linux_storage_fs }}"
+    dev: "/dev/{{ linux_storage_vg }}/{{ linux_storage_lv }}"
+
+- name: Create mount point
+  ansible.builtin.file:
+    path: "{{ linux_storage_mount }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Mount filesystem persistently
+  ansible.posix.mount:
+    path: "{{ linux_storage_mount }}"
+    src: "/dev/{{ linux_storage_vg }}/{{ linux_storage_lv }}"
+    fstype: "{{ linux_storage_fs }}"
+    opts: defaults
+    state: mounted
+
+- name: Verify final mounted filesystem
+  ansible.builtin.command:
+    argv:
+      - findmnt
+      - -n
+      - -o
+      - SOURCE,FSTYPE,TARGET
+      - "{{ linux_storage_mount }}"
+  changed_when: false
+  register: linux_storage_mount_verify
+
+- name: Assert final mount is XFS at the requested path
+  ansible.builtin.assert:
+    that:
+      - linux_storage_mount_verify.stdout is search('xfs')
+      - linux_storage_mount_verify.stdout is search(linux_storage_mount)
+    fail_msg: "Mount verification failed: {{ linux_storage_mount_verify.stdout }}"

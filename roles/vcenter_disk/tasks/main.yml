@@ -1,0 +1,60 @@
+---
+- name: Require vCenter credentials from AWX credential or Vault
+  ansible.builtin.assert:
+    that:
+      - vcenter_username is defined
+      - vcenter_password is defined
+      - vcenter_username | length > 0
+      - vcenter_password | length > 0
+    fail_msg: Define vcenter_username and vcenter_password as AWX credential inputs or encrypted Vault vars.
+  no_log: true
+
+- name: Gather current VM disk inventory
+  community.vmware.vmware_guest_disk_info:
+    hostname: "{{ vcenter_hostname }}"
+    username: "{{ vcenter_username }}"
+    password: "{{ vcenter_password }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ vcenter_vm_name }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+  register: vcenter_disk_inventory
+  no_log: true
+
+- name: Find any existing disk at the configured controller/unit slot
+  ansible.builtin.set_fact:
+    vcenter_target_slot_disks: >-
+      {{ vcenter_disk_inventory.guest_disk_info | dict2items
+         | selectattr('value.controller_bus_number', 'equalto', vcenter_scsi_controller)
+         | selectattr('value.unit_number', 'equalto', vcenter_scsi_unit)
+         | list }}
+
+- name: Refuse to alter an unexpected disk already occupying the target slot
+  ansible.builtin.assert:
+    that:
+      - vcenter_target_slot_disks | length == 0 or
+        (vcenter_target_slot_disks | length == 1 and
+         (vcenter_target_slot_disks[0].value.capacity_in_bytes | int) ==
+         (vcenter_disk_size_gb | int * 1024 * 1024 * 1024))
+    fail_msg: >-
+      The configured SCSI slot is occupied by a disk with a different size.
+      Stop and inspect VM hardware; this playbook will not resize or repurpose it.
+
+- name: Add the 10 GiB thin disk if the configured slot is empty
+  community.vmware.vmware_guest_disk:
+    hostname: "{{ vcenter_hostname }}"
+    username: "{{ vcenter_username }}"
+    password: "{{ vcenter_password }}"
+    datacenter: "{{ vcenter_datacenter }}"
+    name: "{{ vcenter_vm_name }}"
+    validate_certs: "{{ vcenter_validate_certs }}"
+    disk:
+      - size_gb: "{{ vcenter_disk_size_gb }}"
+        type: "{{ vcenter_disk_type }}"
+        datastore: "{{ vcenter_datastore }}"
+        state: present
+        scsi_controller: "{{ vcenter_scsi_controller }}"
+        unit_number: "{{ vcenter_scsi_unit }}"
+        scsi_type: "{{ vcenter_scsi_type }}"
+        disk_mode: "{{ vcenter_disk_mode }}"
+  when: vcenter_target_slot_disks | length == 0
+  no_log: true
