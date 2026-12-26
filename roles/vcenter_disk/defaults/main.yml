@@ -1,13 +1,12 @@
 ---
-vcenter_disk_hostname: vcenter.alclabs.in
-vcenter_disk_username: ""
-vcenter_disk_password: ""
+# vCenter VM configuration
+vcenter_hostname: vcenter.alclabs.in
+vcenter_datacenter: blr01
+vcenter_vm_name: Santosh
+vcenter_datastore: fnx-ds01
+vcenter_validate_certs: false
 
-vcenter_disk_datacenter: blr01
-vcenter_disk_vm_name: Santosh
-vcenter_disk_datastore: fnx-ds01
-vcenter_disk_validate_certs: false
-
+# Disk configuration
 vcenter_disk_size_gb: 10
 vcenter_disk_type: thick
 vcenter_disk_mode: persistent
