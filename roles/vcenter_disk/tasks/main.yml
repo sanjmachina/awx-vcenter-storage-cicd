@@ -5,7 +5,7 @@
     username: "{{ vcenter_username }}"
     password: "{{ vcenter_password }}"
     validate_certs: "{{ vcenter_disk_validate_certs }}"
-  no_log: true
+  no_log: false
 
 - name: Gather current VM disk inventory
   community.vmware.vmware_guest_disk_info:
@@ -16,7 +16,7 @@
     name: "{{ vcenter_disk_vm_name }}"
     validate_certs: "{{ vcenter_disk_validate_certs }}"
   register: vcenter_disk_inventory
-  no_log: true
+  no_log: false
 
 - name: Find disk at the configured SCSI slot
   ansible.builtin.set_fact:
@@ -65,7 +65,7 @@
         scsi_type: "{{ vcenter_disk_scsi_type }}"
         disk_mode: "{{ vcenter_disk_mode }}"
   when: vcenter_disk_slot_disks | length == 0
-  no_log: true
+  no_log: false
 
 - name: Refresh VM disk inventory
   community.vmware.vmware_guest_disk_info:
@@ -76,8 +76,7 @@
     name: "{{ vcenter_disk_vm_name }}"
     validate_certs: "{{ vcenter_disk_validate_certs }}"
   register: vcenter_disk_inventory_after
-  no_log: true
-
+  no_log: false
 - name: Find intended disk after provisioning
   ansible.builtin.set_fact:
     vcenter_disk_final_slot: >-
