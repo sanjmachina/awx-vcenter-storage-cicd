@@ -1,4 +1,12 @@
 ---
+- name: Display VMware disk UUID
+  ansible.builtin.debug:
+    var: vcenter_disk_uuid
+
+- name: Display Linux disk serial numbers
+  ansible.builtin.debug:
+    var: linux_storage_disk_serials
+
 - name: Require VMware disk UUID
   ansible.builtin.assert:
     that:
