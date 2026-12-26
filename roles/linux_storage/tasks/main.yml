@@ -1,12 +1,4 @@
 ---
-- name: Display VMware disk UUID
-  ansible.builtin.debug:
-    var: vcenter_disk_uuid
-
-- name: Display Linux disk serial numbers
-  ansible.builtin.debug:
-    var: linux_storage_disk_serials
-
 - name: Require VMware disk UUID
   ansible.builtin.assert:
     that:
@@ -29,25 +21,38 @@
   changed_when: false
   register: linux_storage_lsblk
 
+- name: Normalize VMware disk UUID
+  ansible.builtin.set_fact:
+    linux_storage_expected_uuid: >-
+      {{ vcenter_disk_uuid | replace('-', '') | upper }}
+
+- name: Initialize matching disk list
+  ansible.builtin.set_fact:
+    linux_storage_matching_disks: []
+
 - name: Find disk matching VMware UUID
   ansible.builtin.set_fact:
     linux_storage_matching_disks: >-
-      {{ linux_storage_lsblk.stdout_lines
-         | select('search',
-           vcenter_disk_uuid | upper)
-         | list }}
-- name: DEBUG VMware disk UUID
-  ansible.builtin.debug:
-    var: vcenter_disk_uuid
+      {{ linux_storage_matching_disks + [item] }}
+  loop: "{{ linux_storage_lsblk.stdout_lines }}"
+  when:
+    - item.split() | length >= 2
+    - >-
+      (item.split()[-1] | replace('-', '') | upper)
+      == linux_storage_expected_uuid
 
-- name: DEBUG Linux disk serial list
+- name: Display VMware UUID
   ansible.builtin.debug:
-    var: linux_storage_disk_serials
+    var: linux_storage_expected_uuid
 
-- name: DEBUG matched disk list
+- name: Display Linux disk serial numbers
+  ansible.builtin.debug:
+    var: linux_storage_lsblk.stdout_lines
+
+- name: Display matched disk
   ansible.builtin.debug:
     var: linux_storage_matching_disks
-    
+
 - name: Require exactly one matching disk
   ansible.builtin.assert:
     that:
@@ -109,7 +114,7 @@
       - linux_storage_device not in linux_storage_root_source.stdout
     fail_msg: Refusing to use root filesystem device.
 
-- name: Check whether target is already in intended VG
+- name: Check target disk PV membership
   ansible.builtin.command:
     argv:
       - pvs
@@ -121,6 +126,16 @@
   failed_when: false
   register: linux_storage_pv_check
 
+- name: Refuse disk belonging to another VG
+  ansible.builtin.assert:
+    that:
+      - >-
+        linux_storage_pv_check.rc != 0 or
+        linux_storage_vg in linux_storage_pv_check.stdout
+    fail_msg: >-
+      Target disk already belongs to a different volume group.
+      Refusing to modify it.
+
 - name: Inspect disk signatures if not already in intended VG
   ansible.builtin.command:
     argv:
@@ -129,15 +144,16 @@
       - "{{ linux_storage_device }}"
   changed_when: false
   register: linux_storage_signatures
-  when: linux_storage_vg not in linux_storage_pv_check.stdout
+  when: linux_storage_pv_check.rc != 0
 
 - name: Refuse unexpected disk signatures
   ansible.builtin.assert:
     that:
       - linux_storage_signatures.stdout | trim == ''
     fail_msg: >-
-      Existing disk signatures found. Refusing to overwrite them.
-  when: linux_storage_vg not in linux_storage_pv_check.stdout
+      Existing disk signatures found.
+      Refusing to overwrite them.
+  when: linux_storage_pv_check.rc != 0
 
 - name: Create or extend volume group
   community.general.lvg:
