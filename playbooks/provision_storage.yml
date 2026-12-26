@@ -7,7 +7,7 @@
     - role: vcenter_disk
 
 - name: Configure LVM, XFS and persistent mount on Linux Santosh
-  hosts: Linux-Storage-Targets
+  hosts: santosh
   become: true
   gather_facts: true
   roles:

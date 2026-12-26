@@ -1,0 +1,27 @@
+---
+- name: Read-only inspection of Santosh virtual disk identities
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Retrieve virtual disk information from vCenter
+      community.vmware.vmware_guest_disk_info:
+        hostname: "{{ lookup('env', 'VMWARE_HOST') }}"
+        username: "{{ lookup('env', 'VMWARE_USER') }}"
+        password: "{{ lookup('env', 'VMWARE_PASSWORD') }}"
+        datacenter: blr01
+        name: Santosh
+        validate_certs: false
+      register: disk_info
+      no_log: true
+
+    - name: Display virtual disk identity and SCSI mapping
+      ansible.builtin.debug:
+        msg:
+          - "Disk key: {{ item.key }}"
+          - "Backing UUID: {{ item.value.backing_uuid | default('Not available') }}"
+          - "SCSI Controller: {{ item.value.controller_bus_number }}"
+          - "SCSI Unit: {{ item.value.unit_number }}"
+          - "Capacity: {{ item.value.capacity_in_bytes }}"
+      loop: "{{ disk_info.guest_disk_info | dict2items }}"
