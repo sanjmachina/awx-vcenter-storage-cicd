@@ -1,33 +1,30 @@
+
 ---
-- name: Resolve vCenter connection settings from AWX VMware credential or role defaults
+- name: Resolve vCenter connection settings
   ansible.builtin.set_fact:
     vcenter_disk_effective_hostname: "{{ lookup('env', 'VMWARE_HOST') | default(vcenter_disk_hostname, true) }}"
     vcenter_disk_effective_username: "{{ lookup('env', 'VMWARE_USER') | default(vcenter_disk_username, true) }}"
     vcenter_disk_effective_password: "{{ lookup('env', 'VMWARE_PASSWORD') | default(vcenter_disk_password, true) }}"
-  no_log: false
+  no_log: true
 
-- name: Require vCenter hostname and credentials
+- name: Require vCenter connection settings
   ansible.builtin.assert:
     that:
       - vcenter_disk_effective_hostname | length > 0
       - vcenter_disk_effective_username | length > 0
       - vcenter_disk_effective_password | length > 0
-    fail_msg: >-
-      vCenter connection values are missing. Attach the AWX VMware vCenter
-      credential to this Job Template (it injects VMWARE_HOST, VMWARE_USER,
-      and VMWARE_PASSWORD), or define the role fallback variables.
+    fail_msg: "Attach the AWX VMware credential or define fallback connection variables."
 
-- name: Verify vCenter connection and authentication
+- name: Verify vCenter connection
   community.vmware.vmware_about_info:
     hostname: "{{ vcenter_disk_effective_hostname }}"
     username: "{{ vcenter_disk_effective_username }}"
     password: "{{ vcenter_disk_effective_password }}"
     validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
-  register: vcenter_disk_about
   become: false
-  no_log: false
+  no_log: true
 
-- name: Gather current VM disk inventory
+- name: Gather VM disk inventory
   community.vmware.vmware_guest_disk_info:
     hostname: "{{ vcenter_disk_effective_hostname }}"
     username: "{{ vcenter_disk_effective_username }}"
@@ -37,28 +34,43 @@
     validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
   register: vcenter_disk_inventory
   become: false
-  no_log: false
+  no_log: true
 
-- name: Find any existing disk at the configured controller/unit slot
+- name: Find disks occupying the configured controller
   ansible.builtin.set_fact:
-    vcenter_disk_target_slot_disks: >-
+    vcenter_disk_used_units: >-
       {{ vcenter_disk_inventory.guest_disk_info | dict2items
          | selectattr('value.controller_bus_number', 'equalto', vcenter_disk_scsi_controller)
-         | selectattr('value.unit_number', 'equalto', vcenter_disk_scsi_unit)
+         | map(attribute='value.unit_number')
+         | map('int')
          | list }}
 
-- name: Refuse to alter an unexpected disk already occupying the target slot
+- name: Find available SCSI units
+  ansible.builtin.set_fact:
+    vcenter_disk_free_units: >-
+      {{ vcenter_disk_scsi_unit_candidates
+         | difference(vcenter_disk_used_units)
+         | list }}
+
+- name: Require an available SCSI unit
   ansible.builtin.assert:
     that:
-      - vcenter_disk_target_slot_disks | length == 0 or
-        (vcenter_disk_target_slot_disks | length == 1 and
-         (vcenter_disk_target_slot_disks[0].value.capacity_in_bytes | int) ==
-         (vcenter_disk_size_gb | int * 1024 * 1024 * 1024))
-    fail_msg: >-
-      The configured SCSI slot is occupied by a disk with a different size.
-      Stop and inspect VM hardware; this playbook will not resize or repurpose it.
+      - vcenter_disk_free_units | length > 0
+    fail_msg: "No free SCSI unit found on the configured controller."
 
-- name: Add the configured thick disk if the configured slot is empty
+- name: Select first available SCSI unit
+  ansible.builtin.set_fact:
+    vcenter_disk_selected_unit: "{{ vcenter_disk_free_units | first }}"
+
+- name: Display selected disk slot
+  ansible.builtin.debug:
+    msg: >-
+      Creating {{ vcenter_disk_size_gb }} GB {{ vcenter_disk_type }} disk
+      on VM {{ vcenter_disk_vm_name }},
+      controller {{ vcenter_disk_scsi_controller }},
+      unit {{ vcenter_disk_selected_unit }}.
+
+- name: Create disk in selected free slot
   community.vmware.vmware_guest_disk:
     hostname: "{{ vcenter_disk_effective_hostname }}"
     username: "{{ vcenter_disk_effective_username }}"
@@ -72,9 +84,8 @@
         datastore: "{{ vcenter_disk_datastore }}"
         state: present
         scsi_controller: "{{ vcenter_disk_scsi_controller }}"
-        unit_number: "{{ vcenter_disk_scsi_unit }}"
+        unit_number: "{{ vcenter_disk_selected_unit }}"
         scsi_type: "{{ vcenter_disk_scsi_type }}"
         disk_mode: "{{ vcenter_disk_mode }}"
-  when: vcenter_disk_target_slot_disks | length == 0
   become: false
-  no_log: false
+  no_log: true
