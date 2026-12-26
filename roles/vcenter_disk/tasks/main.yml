@@ -9,7 +9,7 @@
       VMware credentials are missing from the execution environment.
       Verify that the AWX VMware vCenter credential is attached
       to the Job Template.
-  no_log: true
+  no_log: false
 
 - name: Verify vCenter connection and authentication
   community.vmware.vmware_about_info:
@@ -18,7 +18,7 @@
     password: "{{ lookup('env', 'VMWARE_PASSWORD') }}"
     validate_certs: "{{ vcenter_validate_certs }}"
   register: vcenter_about
-  no_log: true
+  no_log: false
 
 - name: Gather current VM disk inventory
   community.vmware.vmware_guest_disk_info:
@@ -29,7 +29,7 @@
     name: "{{ vcenter_vm_name }}"
     validate_certs: "{{ vcenter_validate_certs }}"
   register: vcenter_disk_inventory
-  no_log: true
+  no_log: false
 
 - name: Find existing 10 GiB disks on the configured controller
   ansible.builtin.set_fact:
