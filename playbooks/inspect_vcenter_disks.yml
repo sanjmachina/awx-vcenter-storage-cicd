@@ -14,7 +14,7 @@
         name: Santosh
         validate_certs: false
       register: disk_info
-      no_log: true
+      no_log: false
 
     - name: Display virtual disk identity and SCSI mapping
       ansible.builtin.debug:
