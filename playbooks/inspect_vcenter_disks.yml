@@ -4,10 +4,13 @@
   connection: local
   gather_facts: false
 
+  vars:
+    vcenter_hostname: vcenter.alclabs.in
+
   tasks:
     - name: Retrieve virtual disk information from vCenter
       community.vmware.vmware_guest_disk_info:
-        hostname: "{{ lookup('env', 'VMWARE_HOST') }}"
+        hostname: "{{ vcenter_hostname }}"
         username: "{{ lookup('env', 'VMWARE_USER') }}"
         password: "{{ lookup('env', 'VMWARE_PASSWORD') }}"
         datacenter: blr01
