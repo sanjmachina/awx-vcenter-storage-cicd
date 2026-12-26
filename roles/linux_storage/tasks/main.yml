@@ -1,22 +1,60 @@
 ---
+- name: Require VMware disk UUID
+  ansible.builtin.assert:
+    that:
+      - vcenter_disk_uuid is defined
+      - vcenter_disk_uuid | length == 32
+    fail_msg: VMware disk UUID was not passed to Linux storage role.
+
 - name: Install LVM and XFS utilities
   ansible.builtin.package:
     name: "{{ linux_storage_packages }}"
     state: present
 
-- name: Verify target disk exists and is a block device
+- name: Read Linux disk serial numbers
+  ansible.builtin.command:
+    argv:
+      - lsblk
+      - -dn
+      - -o
+      - NAME,SERIAL
+  changed_when: false
+  register: linux_storage_lsblk
+
+- name: Find disk matching VMware UUID
+  ansible.builtin.set_fact:
+    linux_storage_matching_disks: >-
+      {{ linux_storage_lsblk.stdout_lines
+         | select('search',
+           vcenter_disk_uuid | upper)
+         | list }}
+
+- name: Require exactly one matching disk
+  ansible.builtin.assert:
+    that:
+      - linux_storage_matching_disks | length == 1
+    fail_msg: >-
+      VMware disk UUID did not match exactly one Linux disk.
+      Refusing to initialize storage.
+
+- name: Set identified Linux disk device
+  ansible.builtin.set_fact:
+    linux_storage_device: >-
+      /dev/{{ linux_storage_matching_disks[0].split()[0] }}
+
+- name: Verify target disk exists
   ansible.builtin.stat:
     path: "{{ linux_storage_device }}"
   register: linux_storage_disk_stat
 
-- name: Refuse to continue if target is not a block device
+- name: Require block device
   ansible.builtin.assert:
     that:
       - linux_storage_disk_stat.stat.exists
       - linux_storage_disk_stat.stat.isblk
-    fail_msg: "{{ linux_storage_device }} is missing or is not a block device. Set the correct disk variable."
+    fail_msg: Identified device is not a block device.
 
-- name: Read disk size in bytes
+- name: Read target disk size
   ansible.builtin.command:
     argv:
       - lsblk
@@ -28,16 +66,14 @@
   changed_when: false
   register: linux_storage_disk_size
 
-- name: Check disk size matches expected newly attached 10 GB disk
+- name: Verify target disk size
   ansible.builtin.assert:
     that:
       - (linux_storage_disk_size.stdout | int) >= linux_storage_expected_size_bytes_min
       - (linux_storage_disk_size.stdout | int) <= linux_storage_expected_size_bytes_max
-    fail_msg: >-
-      Target disk size is outside the expected range for a 10 GB virtual disk.
-      Check the device mapping before proceeding.
+    fail_msg: Target disk is not the expected 10 GB disk.
 
-- name: Determine root filesystem source device
+- name: Determine root filesystem source
   ansible.builtin.command:
     argv:
       - findmnt
@@ -48,13 +84,13 @@
   changed_when: false
   register: linux_storage_root_source
 
-- name: Refuse to use the root filesystem source as the data disk
+- name: Protect root filesystem disk
   ansible.builtin.assert:
     that:
       - linux_storage_device not in linux_storage_root_source.stdout
-    fail_msg: Target disk appears to be associated with the root filesystem. Refusing storage initialization.
+    fail_msg: Refusing to use root filesystem device.
 
-- name: Check whether target disk is already a PV in the intended VG
+- name: Check whether target is already in intended VG
   ansible.builtin.command:
     argv:
       - pvs
@@ -66,7 +102,7 @@
   failed_when: false
   register: linux_storage_pv_check
 
-- name: Inspect signatures only when disk is not already assigned to intended VG
+- name: Inspect disk signatures if not already in intended VG
   ansible.builtin.command:
     argv:
       - wipefs
@@ -74,24 +110,23 @@
       - "{{ linux_storage_device }}"
   changed_when: false
   register: linux_storage_signatures
-  when: linux_storage_pv_check.rc != 0 or linux_storage_vg not in linux_storage_pv_check.stdout
+  when: linux_storage_vg not in linux_storage_pv_check.stdout
 
-- name: Refuse to overwrite existing disk signatures
+- name: Refuse unexpected disk signatures
   ansible.builtin.assert:
     that:
       - linux_storage_signatures.stdout | trim == ''
     fail_msg: >-
-      Existing filesystem/partition signatures were found on {{ linux_storage_device }}.
-      No wipe or format was attempted. Verify the disk and migrate/clean it manually if appropriate.
-  when: linux_storage_pv_check.rc != 0 or linux_storage_vg not in linux_storage_pv_check.stdout
+      Existing disk signatures found. Refusing to overwrite them.
+  when: linux_storage_vg not in linux_storage_pv_check.stdout
 
-- name: Create or extend the intended volume group
+- name: Create or extend volume group
   community.general.lvg:
     vg: "{{ linux_storage_vg }}"
     pvs: "{{ linux_storage_device }}"
     state: present
 
-- name: Create 8 GiB logical volume
+- name: Create logical volume
   community.general.lvol:
     vg: "{{ linux_storage_vg }}"
     lv: "{{ linux_storage_lv }}"
@@ -119,7 +154,7 @@
     opts: defaults
     state: mounted
 
-- name: Verify final mounted filesystem
+- name: Verify final mount
   ansible.builtin.command:
     argv:
       - findmnt
@@ -130,9 +165,9 @@
   changed_when: false
   register: linux_storage_mount_verify
 
-- name: Assert final mount is XFS at the requested path
+- name: Assert mount verification
   ansible.builtin.assert:
     that:
       - linux_storage_mount_verify.stdout is search('xfs')
       - linux_storage_mount_verify.stdout is search(linux_storage_mount)
-    fail_msg: "Mount verification failed: {{ linux_storage_mount_verify.stdout }}"
+    fail_msg: Mount verification failed.

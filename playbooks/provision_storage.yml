@@ -1,14 +1,16 @@
 ---
-- name: Provision a dedicated 10 GiB virtual disk on VM Santosh
+- name: Provision virtual disk on vCenter
   hosts: localhost
   connection: local
   gather_facts: false
   roles:
     - role: vcenter_disk
 
-- name: Configure LVM, XFS and persistent mount on Linux Santosh
+- name: Configure LVM and XFS on Linux
   hosts: santosh
   become: true
   gather_facts: true
+  vars:
+    vcenter_disk_uuid: "{{ hostvars['localhost']['vcenter_disk_uuid'] }}"
   roles:
     - role: linux_storage

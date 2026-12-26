@@ -1,90 +1,112 @@
+
 ---
-- name: Resolve vCenter connection settings
-  ansible.builtin.set_fact:
-    vcenter_disk_effective_hostname: "{{ lookup('env', 'VMWARE_HOST') | default(vcenter_disk_hostname, true) }}"
-    vcenter_disk_effective_username: "{{ lookup('env', 'VMWARE_USER') | default(vcenter_disk_username, true) }}"
-    vcenter_disk_effective_password: "{{ lookup('env', 'VMWARE_PASSWORD') | default(vcenter_disk_password, true) }}"
-  no_log: true
-
-- name: Require vCenter connection settings
-  ansible.builtin.assert:
-    that:
-      - vcenter_disk_effective_hostname | length > 0
-      - vcenter_disk_effective_username | length > 0
-      - vcenter_disk_effective_password | length > 0
-    fail_msg: "Attach the AWX VMware credential or define fallback connection variables."
-
-- name: Verify vCenter connection
+- name: Verify vCenter connection and authentication
   community.vmware.vmware_about_info:
-    hostname: "{{ vcenter_disk_effective_hostname }}"
-    username: "{{ vcenter_disk_effective_username }}"
-    password: "{{ vcenter_disk_effective_password }}"
-    validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
-  become: false
+    hostname: "{{ vcenter_disk_hostname }}"
+    username: "{{ vcenter_username }}"
+    password: "{{ vcenter_password }}"
+    validate_certs: "{{ vcenter_disk_validate_certs }}"
   no_log: true
 
-- name: Gather VM disk inventory
+- name: Gather current VM disk inventory
   community.vmware.vmware_guest_disk_info:
-    hostname: "{{ vcenter_disk_effective_hostname }}"
-    username: "{{ vcenter_disk_effective_username }}"
-    password: "{{ vcenter_disk_effective_password }}"
+    hostname: "{{ vcenter_disk_hostname }}"
+    username: "{{ vcenter_username }}"
+    password: "{{ vcenter_password }}"
     datacenter: "{{ vcenter_disk_datacenter }}"
     name: "{{ vcenter_disk_vm_name }}"
-    validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
+    validate_certs: "{{ vcenter_disk_validate_certs }}"
   register: vcenter_disk_inventory
-  become: false
   no_log: true
 
-- name: Find disks occupying the configured controller
+- name: Find disk at the configured SCSI slot
   ansible.builtin.set_fact:
-    vcenter_disk_used_units: >-
-      {{ vcenter_disk_inventory.guest_disk_info | dict2items
-         | selectattr('value.controller_bus_number', 'equalto', vcenter_disk_scsi_controller)
-         | map(attribute='value.unit_number')
-         | map('int')
+    vcenter_disk_slot_disks: >-
+      {{ vcenter_disk_inventory.guest_disk_info
+         | dict2items
+         | selectattr('value.controller_bus_number', 'equalto',
+                      vcenter_disk_scsi_controller)
+         | selectattr('value.unit_number', 'equalto',
+                      vcenter_disk_scsi_unit)
          | list }}
 
-- name: Find available SCSI units
-  ansible.builtin.set_fact:
-    vcenter_disk_free_units: >-
-      {{ vcenter_disk_scsi_unit_candidates
-         | difference(vcenter_disk_used_units)
-         | list }}
-
-- name: Require an available SCSI unit
+- name: Refuse unexpected disk in target slot
   ansible.builtin.assert:
     that:
-      - vcenter_disk_free_units | length > 0
-    fail_msg: "No free SCSI unit found on the configured controller."
+      - vcenter_disk_slot_disks | length <= 1
+      - >-
+        vcenter_disk_slot_disks | length == 0 or
+        (vcenter_disk_slot_disks[0].value.backing_uuid
+         | replace('-', '') | upper) ==
+        (vcenter_disk_expected_uuid | replace('-', '') | upper)
+      - >-
+        vcenter_disk_slot_disks | length == 0 or
+        (vcenter_disk_slot_disks[0].value.capacity_in_bytes | int) ==
+        (vcenter_disk_size_gb | int * 1024 * 1024 * 1024)
+    fail_msg: >-
+      SCSI slot {{ vcenter_disk_scsi_controller }}:{{ vcenter_disk_scsi_unit }}
+      contains an unexpected disk or incorrect disk size.
+      Refusing to modify it.
 
-- name: Select first available SCSI unit
-  ansible.builtin.set_fact:
-    vcenter_disk_selected_unit: "{{ vcenter_disk_free_units | first }}"
-
-- name: Display selected disk slot
-  ansible.builtin.debug:
-    msg: >-
-      Creating {{ vcenter_disk_size_gb }} GB {{ vcenter_disk_type }} disk
-      on VM {{ vcenter_disk_vm_name }},
-      controller {{ vcenter_disk_scsi_controller }},
-      unit {{ vcenter_disk_selected_unit }}.
-
-- name: Create disk in selected free slot
+- name: Add intended thick disk only if target slot is empty
   community.vmware.vmware_guest_disk:
-    hostname: "{{ vcenter_disk_effective_hostname }}"
-    username: "{{ vcenter_disk_effective_username }}"
-    password: "{{ vcenter_disk_effective_password }}"
+    hostname: "{{ vcenter_disk_hostname }}"
+    username: "{{ vcenter_username }}"
+    password: "{{ vcenter_password }}"
     datacenter: "{{ vcenter_disk_datacenter }}"
     name: "{{ vcenter_disk_vm_name }}"
-    validate_certs: "{{ vcenter_disk_validate_certs | bool }}"
+    validate_certs: "{{ vcenter_disk_validate_certs }}"
     disk:
       - size_gb: "{{ vcenter_disk_size_gb }}"
         type: "{{ vcenter_disk_type }}"
         datastore: "{{ vcenter_disk_datastore }}"
         state: present
         scsi_controller: "{{ vcenter_disk_scsi_controller }}"
-        unit_number: "{{ vcenter_disk_selected_unit }}"
+        unit_number: "{{ vcenter_disk_scsi_unit }}"
         scsi_type: "{{ vcenter_disk_scsi_type }}"
         disk_mode: "{{ vcenter_disk_mode }}"
-  become: false
+  when: vcenter_disk_slot_disks | length == 0
   no_log: true
+
+- name: Refresh VM disk inventory
+  community.vmware.vmware_guest_disk_info:
+    hostname: "{{ vcenter_disk_hostname }}"
+    username: "{{ vcenter_username }}"
+    password: "{{ vcenter_password }}"
+    datacenter: "{{ vcenter_disk_datacenter }}"
+    name: "{{ vcenter_disk_vm_name }}"
+    validate_certs: "{{ vcenter_disk_validate_certs }}"
+  register: vcenter_disk_inventory_after
+  no_log: true
+
+- name: Find intended disk after provisioning
+  ansible.builtin.set_fact:
+    vcenter_disk_final_slot: >-
+      {{ vcenter_disk_inventory_after.guest_disk_info
+         | dict2items
+         | selectattr('value.controller_bus_number', 'equalto',
+                      vcenter_disk_scsi_controller)
+         | selectattr('value.unit_number', 'equalto',
+                      vcenter_disk_scsi_unit)
+         | list }}
+
+- name: Verify final disk identity and size
+  ansible.builtin.assert:
+    that:
+      - vcenter_disk_final_slot | length == 1
+      - >-
+        (vcenter_disk_final_slot[0].value.backing_uuid
+         | replace('-', '') | upper) ==
+        (vcenter_disk_expected_uuid | replace('-', '') | upper)
+      - >-
+        (vcenter_disk_final_slot[0].value.capacity_in_bytes | int) ==
+        (vcenter_disk_size_gb | int * 1024 * 1024 * 1024)
+    fail_msg: >-
+      Final disk UUID or size verification failed.
+      Refusing to pass the disk to Linux.
+
+- name: Publish verified disk UUID for Linux role
+  ansible.builtin.set_fact:
+    vcenter_disk_uuid: >-
+      {{ vcenter_disk_final_slot[0].value.backing_uuid
+         | replace('-', '') | lower }}
