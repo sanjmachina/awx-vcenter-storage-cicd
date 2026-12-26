@@ -36,7 +36,18 @@
          | select('search',
            vcenter_disk_uuid | upper)
          | list }}
+- name: DEBUG VMware disk UUID
+  ansible.builtin.debug:
+    var: vcenter_disk_uuid
 
+- name: DEBUG Linux disk serial list
+  ansible.builtin.debug:
+    var: linux_storage_disk_serials
+
+- name: DEBUG matched disk list
+  ansible.builtin.debug:
+    var: linux_storage_matching_disks
+    
 - name: Require exactly one matching disk
   ansible.builtin.assert:
     that:
